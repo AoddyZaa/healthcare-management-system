@@ -83,12 +83,12 @@ def run_medication_app():
                 for row in all_values[1:]:
                     padded_row = row + [""] * (len(headers) - len(row))
                     row_dict = dict(zip(headers, [str(v).strip() for v in padded_row]))
-                    
+
                     for num_col in ["จำนวนต่อครั้ง", "จำนวนครั้งต่อวัน", "ยาคงเหลือเดิม", "จำนวนที่ได้รับจริง"]:
                         if num_col in row_dict and row_dict[num_col] != "":
                             try:
                                 row_dict[num_col] = float(row_dict[num_col]) if "." in row_dict[num_col] else int(row_dict[num_col])
-                            except:
+                            except Exception:
                                 pass
                     records.append(row_dict)
                 return sheet, records if records else DEFAULT_MEDICATIONS
@@ -102,10 +102,16 @@ def run_medication_app():
         if not client:
             return False
         try:
+            clean_df = df.copy()
+            # ลบคอลัมน์ช่วยเหลือ 'เลือก' และ 'ลบ' ออกก่อนบันทึกลง Google Sheets
+            for helper_col in ["เลือก", "ลบ"]:
+                if helper_col in clean_df.columns:
+                    clean_df = clean_df.drop(columns=[helper_col])
+
             sh = client.open(SPREADSHEET_NAME)
             sheet = sh.worksheet(SHEET_NAME)
             sheet.clear()
-            data_to_write = [df.columns.tolist()] + df.astype(str).values.tolist()
+            data_to_write = [clean_df.columns.tolist()] + clean_df.astype(str).values.tolist()
             sheet.update(range_name='A1', values=data_to_write)
             return True
         except Exception as e:
@@ -121,11 +127,11 @@ def run_medication_app():
     st.markdown("---")
 
     existing_doctors = df_all["แพทย์ผู้สั่งจ่าย"].dropna().unique().tolist() if not df_all.empty else ["หมอจุมพล", "คุณหมอกิตติคุณ"]
-    
+
     with st.expander("🩺 เลือกแพทย์ & จัดการยา (คลิกเพื่อเปิดเมนูตั้งค่า)", expanded=False):
         doctor_options = existing_doctors + ["➕ เพิ่มแพทย์ใหม่..."]
         selected_doc_option = st.selectbox("เลือกแพทย์ผู้สั่งจ่าย:", doctor_options, key="med_doc_opt_master")
-        
+
         doc_name = st.text_input("ระบุชื่อแพทย์ท่านใหม่:", value="", key="med_new_doc_master") if selected_doc_option == "➕ เพิ่มแพทย์ใหม่..." else selected_doc_option
 
         latest_appt = get_latest_appointment_date(doc_name)
@@ -142,7 +148,7 @@ def run_medication_app():
                 if row["แพทย์ผู้สั่งจ่าย"] == doc_name:
                     try:
                         return max(0.0, round((float(row["จำนวนต่อครั้ง"]) * int(row["จำนวนครั้งต่อวัน"]) * days) - float(row["ยาคงเหลือเดิม"]), 1))
-                    except:
+                    except Exception:
                         return row["จำนวนที่ได้รับจริง"]
                 return row["จำนวนที่ได้รับจริง"]
 
@@ -160,7 +166,7 @@ def run_medication_app():
             dose_val = st.number_input("จำนวนต่อครั้ง", min_value=0.1, value=1.0, step=0.5, key="med_dose_input_new")
             times_val = st.number_input("จำนวนครั้งต่อวัน", min_value=1, value=1, step=1, key="med_times_input_new")
             remain_val = st.number_input("ยาคงเหลือเดิม", min_value=0.0, value=0.0, step=0.5, key="med_remain_input_new")
-            
+
             if st.form_submit_button("➕ เพิ่มยาเข้าระบบ", use_container_width=True):
                 if med_name.strip():
                     new_item = {
@@ -179,14 +185,70 @@ def run_medication_app():
                     st.rerun()
 
     filter_doc = st.selectbox("🔍 กรองแสดงรายการยาตามแพทย์:", ["แสดงทั้งหมด"] + existing_doctors, key="med_filter_doc_master")
-    editor_df = st.session_state["df_med"].copy()
+    filtered_df = st.session_state["df_med"].copy()
     if filter_doc != "แสดงทั้งหมด":
-        editor_df = editor_df[editor_df["แพทย์ผู้สั่งจ่าย"] == filter_doc]
+        filtered_df = filtered_df[filtered_df["แพทย์ผู้สั่งจ่าย"] == filter_doc]
 
-    edited_df = st.data_editor(editor_df, num_rows="dynamic", use_container_width=True, key="main_med_editor_master")
+    if not filtered_df.empty:
+        editor_df = filtered_df.copy()
+        if "เลือก" not in editor_df.columns:
+            editor_df.insert(0, "เลือก", False)
+        if "ลบ" not in editor_df.columns:
+            editor_df["ลบ"] = False
 
-    if st.button("💾 บันทึกการแก้ไขข้อมูลทั้งหมด", use_container_width=True, key="med_save_edit_btn_master"):
-        st.session_state["df_med"] = edited_df
-        save_to_sheet(st.session_state["df_med"])
-        st.success("🎉 บันทึกข้อมูลสำเร็จ!")
-        st.rerun()
+        editor_df["เลือก"] = editor_df["เลือก"].fillna(False).astype(bool)
+        editor_df["ลบ"] = editor_df["ลบ"].fillna(False).astype(bool)
+
+        base_cols = [c for c in editor_df.columns if c not in ["เลือก", "ลบ"]]
+        med_column_order = ["เลือก"] + base_cols + ["ลบ"]
+
+        edited_df = st.data_editor(
+            editor_df,
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            column_order=med_column_order,
+            key="main_med_editor_master",
+            column_config={
+                "เลือก": st.column_config.CheckboxColumn("เลือก", help="ติ๊กเลือกหลายรายการเพื่อลบพร้อมกัน", width="small"),
+                "ลบ": st.column_config.CheckboxColumn("🗑️ ลบ", help="ติ๊กเพื่อลบแถวนี้เมื่อกดบันทึกหรือลบรายการที่เลือก", width="small"),
+            }
+        )
+
+        mark_delete = edited_df["เลือก"].fillna(False).astype(bool) | edited_df["ลบ"].fillna(False).astype(bool)
+
+        def merge_back_to_all(updated_filtered_df):
+            clean_updated = updated_filtered_df.drop(columns=[c for c in ["เลือก", "ลบ"] if c in updated_filtered_df.columns])
+            if filter_doc == "แสดงทั้งหมด":
+                return clean_updated
+            other_docs_df = st.session_state["df_med"][st.session_state["df_med"]["แพทย์ผู้สั่งจ่าย"] != filter_doc]
+            return pd.concat([other_docs_df, clean_updated], ignore_index=True)
+
+        col_btn1, col_btn2, col_btn3 = st.columns([2, 2, 1])
+        with col_btn1:
+            if st.button("💾 บันทึกการแก้ไขข้อมูลทั้งหมด", use_container_width=True, type="primary", key="med_save_edit_btn_master"):
+                kept_filtered = edited_df[~mark_delete].copy()
+                merged_df = merge_back_to_all(kept_filtered)
+                st.session_state["df_med"] = merged_df
+                if save_to_sheet(merged_df):
+                    st.success("🎉 บันทึกข้อมูลสำเร็จ!")
+                    st.rerun()
+
+        with col_btn2:
+            if st.button("🗑️ ลบรายการที่เลือก", use_container_width=True, type="secondary", key="med_del_selected"):
+                selected_count = int(mark_delete.sum())
+                if selected_count > 0:
+                    kept_filtered = edited_df[~mark_delete].copy()
+                    merged_df = merge_back_to_all(kept_filtered)
+                    st.session_state["df_med"] = merged_df
+                    if save_to_sheet(merged_df):
+                        st.success(f"🗑️ ลบรายการที่เลือกจำนวน {selected_count} รายการเรียบร้อยแล้ว!")
+                        st.rerun()
+                else:
+                    st.warning("⚠️ กรุณาติ๊กเลือกรายการที่ต้องการลบก่อน")
+
+        with col_btn3:
+            if st.button("🔄 รีเฟรช", use_container_width=True, key="med_refresh_mod"):
+                st.rerun()
+    else:
+        st.info("ยังไม่มีข้อมูลรายการยาในระบบ")
