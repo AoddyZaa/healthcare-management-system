@@ -42,26 +42,28 @@ def run_vitals_app():
                 dt = datetime.strptime(date_str, "%Y-%m-%d")
             else:
                 return date_str
-            
+
             if dt.year > 2500:
                 year_th = dt.year
             elif dt.year > 2200:
                 year_th = 2026 + 543
             else:
                 year_th = dt.year + 543
-                
+
             day = dt.day
             month_names = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
             month_str = month_names[dt.month]
             return f"{day} {month_str} {year_th}"
-        except:
+        except Exception:
             return str(date_input)
 
     def convert_to_iso_date(date_str):
         try:
             date_str = str(date_str).strip()
-            month_map = {"มกราคม": 1, "กุมภาพันธ์": 2, "มีนาคม": 3, "เมษายน": 4, "พฤษภาคม": 5, "มิถุนายน": 6, 
-                         "กรกฎาคม": 7, "สิงหาคม": 8, "กันยายน": 9, "ตุลาคม": 10, "พฤศจิกายน": 11, "ธันวาคม": 12}
+            month_map = {
+                "มกราคม": 1, "กุมภาพันธ์": 2, "มีนาคม": 3, "เมษายน": 4, "พฤษภาคม": 5, "มิถุนายน": 6,
+                "กรกฎาคม": 7, "สิงหาคม": 8, "กันยายน": 9, "ตุลาคม": 10, "พฤศจิกายน": 11, "ธันวาคม": 12
+            }
             parts = date_str.split()
             if len(parts) == 3 and parts[1] in month_map:
                 day = int(parts[0])
@@ -72,7 +74,7 @@ def run_vitals_app():
                 dt = datetime(year, month, day)
                 return dt.strftime("%Y-%m-%d")
             return date_str
-        except:
+        except Exception:
             return date_str
 
     def get_data():
@@ -85,7 +87,7 @@ def run_vitals_app():
             all_values = sheet.get_all_values()
             if len(all_values) <= 1:
                 return pd.DataFrame(columns=columns_order)
-            
+
             records = []
             for row in all_values[1:]:
                 padded = row + [""] * (len(columns_order) - len(row))
@@ -100,10 +102,10 @@ def run_vitals_app():
                     "บันทึกเพิ่มเติม": padded[7]
                 }
                 records.append(row_data)
-                
+
             df = pd.DataFrame(records, columns=columns_order)
             return df[columns_order]
-        except Exception as e:
+        except Exception:
             return pd.DataFrame(columns=columns_order)
 
     def save_data(df):
@@ -113,9 +115,18 @@ def run_vitals_app():
             return False
         try:
             df_to_save = df.copy()
+            # ลบคอลัมน์ช่วยเหลือ 'เลือก' และ 'ลบ' ออกก่อนบันทึกลง Google Sheets
+            for helper_col in ["เลือก", "ลบ"]:
+                if helper_col in df_to_save.columns:
+                    df_to_save = df_to_save.drop(columns=[helper_col])
+            for col in columns_order:
+                if col not in df_to_save.columns:
+                    df_to_save[col] = ""
+            df_to_save = df_to_save[columns_order]
+
             if 'วันที่' in df_to_save.columns:
                 df_to_save['วันที่'] = df_to_save['วันที่'].apply(convert_to_iso_date)
-            
+
             sh = client.open(SPREADSHEET_NAME)
             sheet = sh.worksheet(SHEET_NAME)
             sheet.clear()
@@ -133,7 +144,7 @@ def run_vitals_app():
         with st.form("health_form_modular", clear_on_submit=True):
             date_input = st.date_input("📅 วันที่วัด", datetime.now(), key="vitals_date_input")
             time_event = st.text_input("⏰ เวลา / เหตุการณ์ (เช่น เช้า, เย็น)", value="", placeholder="เช่น เช้า, เย็น", key="vitals_time_event")
-            
+
             col1, col2 = st.columns(2)
             with col1:
                 sys = st.number_input("❤️ ความดันตัวบน (SYS)", min_value=0, value=0, placeholder="ระบุค่า SYS", key="vitals_sys")
@@ -142,9 +153,9 @@ def run_vitals_app():
             with col2:
                 fbs = st.number_input("🩸 น้ำตาลในเลือด (FBS)", min_value=0.0, value=0.0, placeholder="ระบุค่าน้ำตาล", key="vitals_fbs")
                 weight = st.number_input("⚖️ น้ำหนัก (kg)", min_value=0.0, value=0.0, placeholder="ระบุน้ำหนัก", key="vitals_weight")
-            
+
             note = st.text_input("📝 บันทึกเพิ่มเติม", value="", placeholder="ระบุหมายเหตุ (ถ้ามี)", key="vitals_note")
-            
+
             if st.form_submit_button("🚀 บันทึกข้อมูลสุขภาพ", use_container_width=True):
                 iso_date_str = date_input.strftime("%Y-%m-%d")
                 new_row = {
@@ -161,7 +172,7 @@ def run_vitals_app():
                 df_current_raw['วันที่'] = df_current_raw['วันที่'].apply(convert_to_iso_date)
                 new_df = pd.DataFrame([new_row])
                 final_df = pd.concat([df_current_raw, new_df], ignore_index=True)
-                
+
                 if save_data(final_df):
                     st.success("บันทึกข้อมูลสุขภาพเรียบร้อยครับ!")
                     st.rerun()
@@ -169,12 +180,58 @@ def run_vitals_app():
     df = get_data()
 
     st.subheader("📋 ตารางบันทึกข้อมูล (แก้ไข/ลบได้)")
-    edited_df = st.data_editor(df, num_rows="dynamic", use_container_width=True, key="health_editor_modular")
 
-    if st.button("🔄 อัปเดตและบันทึกข้อมูลใหม่", key="vitals_update_btn"):
-        if save_data(edited_df[columns_order]):
-            st.success("อัปเดตข้อมูลออนไลน์เรียบร้อย!")
-            st.rerun()
+    if not df.empty:
+        editor_df = df.copy()
+        if "เลือก" not in editor_df.columns:
+            editor_df.insert(0, "เลือก", False)
+        if "ลบ" not in editor_df.columns:
+            editor_df["ลบ"] = False
+
+        editor_df["เลือก"] = editor_df["เลือก"].fillna(False).astype(bool)
+        editor_df["ลบ"] = editor_df["ลบ"].fillna(False).astype(bool)
+
+        vitals_column_order = ["เลือก"] + columns_order + ["ลบ"]
+
+        edited_df = st.data_editor(
+            editor_df,
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            column_order=vitals_column_order,
+            key="health_editor_modular",
+            column_config={
+                "เลือก": st.column_config.CheckboxColumn("เลือก", help="ติ๊กเลือกหลายรายการเพื่อลบพร้อมกัน", width="small"),
+                "ลบ": st.column_config.CheckboxColumn("🗑️ ลบ", help="ติ๊กเพื่อลบแถวนี้เมื่อกดบันทึกหรือลบรายการที่เลือก", width="small"),
+            }
+        )
+
+        mark_delete = edited_df["เลือก"].fillna(False).astype(bool) | edited_df["ลบ"].fillna(False).astype(bool)
+
+        col_btn1, col_btn2, col_btn3 = st.columns([2, 2, 1])
+        with col_btn1:
+            if st.button("🔄 อัปเดตและบันทึกข้อมูลใหม่", use_container_width=True, type="primary", key="vitals_update_btn"):
+                final_df = edited_df[~mark_delete].copy()
+                if save_data(final_df):
+                    st.success("อัปเดตข้อมูลออนไลน์เรียบร้อย!")
+                    st.rerun()
+
+        with col_btn2:
+            if st.button("🗑️ ลบรายการที่เลือก", use_container_width=True, type="secondary", key="vitals_del_selected"):
+                selected_count = int(mark_delete.sum())
+                if selected_count > 0:
+                    final_df = edited_df[~mark_delete].copy()
+                    if save_data(final_df):
+                        st.success(f"🗑️ ลบรายการที่เลือกจำนวน {selected_count} รายการเรียบร้อยแล้ว!")
+                        st.rerun()
+                else:
+                    st.warning("⚠️ กรุณาติ๊กเลือกรายการที่ต้องการลบก่อน")
+
+        with col_btn3:
+            if st.button("🔃 รีเฟรช", use_container_width=True, key="vitals_refresh_mod"):
+                st.rerun()
+    else:
+        st.info("ยังไม่มีข้อมูลสุขภาพในระบบ")
 
     # --- ส่วนระบบสำรองและกู้คืนข้อมูล (Backup & Restore) ---
     st.markdown("---")
