@@ -23,16 +23,18 @@ def run_labs_app():
         except Exception as e:
             st.error(f"❌ Error: {e}")
             return None
-        
+
     def format_thai_date(date_input):
         try:
             date_str = str(date_input).strip()
-            if not date_str or date_str == "nan": return ""
+            if not date_str or date_str == "nan":
+                return ""
             dt = datetime.strptime(date_str.split('T')[0].strip(), "%Y-%m-%d")
             year_th = dt.year if dt.year > 2500 else dt.year + 543
             month_names = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"]
             return f"{dt.day} {month_names[dt.month]} {year_th}"
-        except: return str(date_input)
+        except Exception:
+            return str(date_input)
 
     def convert_to_iso_date(date_str):
         try:
@@ -43,17 +45,20 @@ def run_labs_app():
                 year = int(parts[2]) - 543 if int(parts[2]) > 2500 else int(parts[2])
                 return datetime(year, month_map[parts[1]], int(parts[0])).strftime("%Y-%m-%d")
             return date_str
-        except: return date_str
+        except Exception:
+            return date_str
 
     def get_data():
         client = get_gcp_client()
-        if not client: return pd.DataFrame(columns=columns_order)
+        if not client:
+            return pd.DataFrame(columns=columns_order)
         try:
             sh = client.open(SPREADSHEET_NAME)
             sheet = sh.worksheet(SHEET_NAME)
             all_values = sheet.get_all_values()
-            if len(all_values) <= 1: return pd.DataFrame(columns=columns_order)
-            
+            if len(all_values) <= 1:
+                return pd.DataFrame(columns=columns_order)
+
             records = []
             for row in all_values[1:]:
                 padded = row + [""] * (len(columns_order) - len(row))
@@ -68,7 +73,7 @@ def run_labs_app():
                     "บันทึกเพิ่มเติม": padded[7] if len(padded) > 7 else ""
                 }
                 records.append(row_data)
-                
+
             return pd.DataFrame(records, columns=columns_order)
         except Exception as e:
             st.error(f"⚠️ โหลดข้อมูล Lab ไม่สำเร็จ: {e}")
@@ -76,9 +81,19 @@ def run_labs_app():
 
     def save_data(df):
         client = get_gcp_client()
-        if not client: return False
+        if not client:
+            return False
         try:
             df_to_save = df.copy()
+            # ลบคอลัมน์ช่วยเหลือ 'เลือก' และ 'ลบ' ออกก่อนบันทึกลง Google Sheets
+            for helper_col in ["เลือก", "ลบ"]:
+                if helper_col in df_to_save.columns:
+                    df_to_save = df_to_save.drop(columns=[helper_col])
+            for col in columns_order:
+                if col not in df_to_save.columns:
+                    df_to_save[col] = ""
+            df_to_save = df_to_save[columns_order]
+
             df_to_save['วันที่ตรวจ'] = df_to_save['วันที่ตรวจ'].apply(convert_to_iso_date)
             sh = client.open(SPREADSHEET_NAME)
             sheet = sh.worksheet(SHEET_NAME)
@@ -196,7 +211,7 @@ def run_labs_app():
 
     st.sidebar.markdown("---")
     st.sidebar.subheader(f"📋 กรอกค่าผลตรวจ: {selected_category}")
-    
+
     batch_inputs = {}
     for test_name, info in test_database[selected_category].items():
         val = st.sidebar.text_input(
@@ -209,7 +224,7 @@ def run_labs_app():
     if st.sidebar.button("💾 บันทึกข้อมูลทั้งหมวดหมู่ทีเดียว", type="primary"):
         datetime_str = f"{check_date} {check_time}"
         new_rows = []
-        
+
         for test_name, val in batch_inputs.items():
             if val.strip() != "":
                 info = test_database[selected_category][test_name]
@@ -228,7 +243,7 @@ def run_labs_app():
                         status = "ผิดปกติ / สูง"
                     else:
                         status = "ปกติ"
-                    
+
                 new_rows.append({
                     "วันที่ตรวจ": datetime_str,
                     "หมวดหมู่": selected_category,
@@ -257,9 +272,9 @@ def run_labs_app():
     if not df.empty:
         st.markdown("---")
         st.subheader("📈 กราฟแสดงแนวโน้มผลตรวจสุขภาพตามกาลเวลา")
-        
+
         valid_chart_df = df[df["ค่าที่วัดได้"].str.strip() != ""].copy()
-        
+
         if not valid_chart_df.empty:
             all_recorded_tests = valid_chart_df["รายการตรวจ"].unique().tolist()
             selected_chart_test = st.selectbox("🔍 เลือกรายการตรวจย่อย (เช่น BUN, eGFR, Creatinine) เพื่อดูแนวโน้ม:", all_recorded_tests, key="chart_test_select")
@@ -272,17 +287,17 @@ def run_labs_app():
                 numeric_chart_df = chart_df.copy()
                 numeric_chart_df["ค่าตัวเลข"] = pd.to_numeric(numeric_chart_df["ค่าที่วัดได้"].astype(str).str.extract(r'([0-9]+\.?[0-9]*)')[0], errors='coerce')
                 numeric_chart_df = numeric_chart_df.dropna(subset=["ค่าตัวเลข"])
-                
+
                 if len(numeric_chart_df) > 0:
                     fig = px.line(
-                        numeric_chart_df, x="วันที่ตรวจ", y="ค่าตัวเลข", 
+                        numeric_chart_df, x="วันที่ตรวจ", y="ค่าตัวเลข",
                         markers=True, title=f"แนวโน้มผลตรวจ: {selected_chart_test}",
                         labels={"ค่าตัวเลข": "ค่าที่วัดได้", "วันที่ตรวจ": "วันที่ตรวจ"}
                     )
                     fig.update_traces(line=dict(color="#2563eb", width=3), marker=dict(size=8, color="#1d4ed8"))
                     fig.update_layout(plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
                     st.plotly_chart(fig, use_container_width=True)
-                    
+
                     st.dataframe(numeric_chart_df[["วันที่ตรวจ", "ค่าตัวเลข"]], use_container_width=True)
                 else:
                     st.info("ℹ️ รายการนี้เก็บผลลัพธ์เป็นข้อความ จึงไม่แสดงกราฟเส้นตัวเลขครับ")
@@ -291,12 +306,58 @@ def run_labs_app():
 
     st.markdown("---")
     st.subheader("📋 ประวัติการตรวจสุขภาพย้อนหลัง (แก้ไข/ลบได้)")
-    edited_df = st.data_editor(df, num_rows="dynamic", use_container_width=True, key="lab_ed_mod")
 
-    if st.button("🔄 อัปเดตและบันทึกข้อมูล Lab ออนไลน์", use_container_width=True, key="lab_up_mod"):
-        if save_data(edited_df[columns_order]):
-            st.success("อัปเดตข้อมูลลง Google Sheets สำเร็จ!")
-            st.rerun()
+    if not df.empty:
+        editor_df = df.copy()
+        if "เลือก" not in editor_df.columns:
+            editor_df.insert(0, "เลือก", False)
+        if "ลบ" not in editor_df.columns:
+            editor_df["ลบ"] = False
+
+        editor_df["เลือก"] = editor_df["เลือก"].fillna(False).astype(bool)
+        editor_df["ลบ"] = editor_df["ลบ"].fillna(False).astype(bool)
+
+        lab_column_order = ["เลือก"] + columns_order + ["ลบ"]
+
+        edited_df = st.data_editor(
+            editor_df,
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            column_order=lab_column_order,
+            key="lab_ed_mod",
+            column_config={
+                "เลือก": st.column_config.CheckboxColumn("เลือก", help="ติ๊กเลือกหลายรายการเพื่อลบพร้อมกัน", width="small"),
+                "ลบ": st.column_config.CheckboxColumn("🗑️ ลบ", help="ติ๊กเพื่อลบแถวนี้เมื่อกดบันทึกหรือลบรายการที่เลือก", width="small"),
+            }
+        )
+
+        mark_delete = edited_df["เลือก"].fillna(False).astype(bool) | edited_df["ลบ"].fillna(False).astype(bool)
+
+        col_btn1, col_btn2, col_btn3 = st.columns([2, 2, 1])
+        with col_btn1:
+            if st.button("🔄 อัปเดตและบันทึกข้อมูล Lab ออนไลน์", use_container_width=True, type="primary", key="lab_up_mod"):
+                final_df = edited_df[~mark_delete].copy()
+                if save_data(final_df):
+                    st.success("อัปเดตข้อมูลลง Google Sheets สำเร็จ!")
+                    st.rerun()
+
+        with col_btn2:
+            if st.button("🗑️ ลบรายการที่เลือก", use_container_width=True, type="secondary", key="lab_del_selected"):
+                selected_count = int(mark_delete.sum())
+                if selected_count > 0:
+                    final_df = edited_df[~mark_delete].copy()
+                    if save_data(final_df):
+                        st.success(f"🗑️ ลบรายการที่เลือกจำนวน {selected_count} รายการเรียบร้อยแล้ว!")
+                        st.rerun()
+                else:
+                    st.warning("⚠️ กรุณาติ๊กเลือกรายการที่ต้องการลบก่อน")
+
+        with col_btn3:
+            if st.button("🔃 รีเฟรช", use_container_width=True, key="lab_refresh_mod"):
+                st.rerun()
+    else:
+        st.info("ยังไม่มีข้อมูลผลตรวจสุขภาพในระบบ")
 
 if __name__ == "__main__":
     run_labs_app()
